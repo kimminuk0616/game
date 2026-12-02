@@ -3,6 +3,7 @@
 
 #include "framework.h"
 #include "201807044.h"
+#include <time.h>
 
 
 #define MAX_LOADSTRING 100
@@ -121,217 +122,368 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 //  WM_PAINT    - 주 창을 그립니다.
 //  WM_DESTROY  - 종료 메시지를 게시하고 반환합니다.
 //
-int i; 
-int g_start; // 게임시작 및 새로고침
-int g_score; // 점수 누적
-int g_level; 
-int g_time; // 시간
 
-RECT g_item[10]; // 클릭해야될 동그라미
+enum GameState
+{
+    GAME_READY,
+    GAME_PLAYING,
+    GAME_OVER
+};
 
-#define TIMER_ID_1      1      // 상대의 움직임을 위한 주기적인 호출 ID
-#define TIMER_ID_2      2      // 제한 시간 타이머
+const int TARGET_COUNT = 10;
+const int TARGET_SIZE = 42;
+const int ROUND_SECONDS = 30;
+const UINT GAME_TIMER_ID = 1;
+
+GameState g_gameState = GAME_READY;
+int g_score = 0;
+int g_timeLeft = ROUND_SECONDS;
+RECT g_targets[TARGET_COUNT];
+
+RECT GetPlayArea(HWND hWnd)
+{
+    RECT client = {};
+    GetClientRect(hWnd, &client);
+
+    RECT area = { 28, 120, client.right - 330, client.bottom - 28 };
+    if (area.right < area.left + TARGET_SIZE * 4)
+        area.right = client.right - 28;
+    if (area.bottom < area.top + TARGET_SIZE * 3)
+        area.bottom = client.bottom - 20;
+
+    return area;
+}
+
+RECT GetStartButtonRect(HWND hWnd)
+{
+    RECT client = {};
+    GetClientRect(hWnd, &client);
+    RECT area = GetPlayArea(hWnd);
+
+    int left = area.right + 18;
+    int right = client.right - 28;
+    if (left >= right)
+    {
+        left = client.right - 220;
+        right = client.right - 28;
+    }
+
+    return { left, client.bottom - 92, right, client.bottom - 38 };
+}
+
+void PlaceTarget(HWND hWnd, int index)
+{
+    RECT area = GetPlayArea(hWnd);
+    int minX = area.left + 12;
+    int minY = area.top + 12;
+    int maxX = area.right - TARGET_SIZE - 12;
+    int maxY = area.bottom - TARGET_SIZE - 12;
+
+    if (maxX < minX) maxX = minX;
+    if (maxY < minY) maxY = minY;
+
+    int x = minX;
+    int y = minY;
+
+    for (int attempt = 0; attempt < 120; ++attempt)
+    {
+        x = minX + (maxX > minX ? rand() % (maxX - minX + 1) : 0);
+        y = minY + (maxY > minY ? rand() % (maxY - minY + 1) : 0);
+
+        RECT candidate = { x, y, x + TARGET_SIZE, y + TARGET_SIZE };
+        RECT paddedCandidate = candidate;
+        InflateRect(&paddedCandidate, 7, 7);
+
+        bool overlaps = false;
+        for (int other = 0; other < TARGET_COUNT; ++other)
+        {
+            if (other == index) continue;
+
+            RECT paddedOther = g_targets[other];
+            InflateRect(&paddedOther, 7, 7);
+            RECT intersection = {};
+            if (IntersectRect(&intersection, &paddedCandidate, &paddedOther))
+            {
+                overlaps = true;
+                break;
+            }
+        }
+
+        if (!overlaps) break;
+    }
+
+    g_targets[index] = { x, y, x + TARGET_SIZE, y + TARGET_SIZE };
+}
+
+void ResetTargets(HWND hWnd)
+{
+    for (int i = 0; i < TARGET_COUNT; ++i)
+        g_targets[i] = { 0, 0, 0, 0 };
+
+    for (int i = 0; i < TARGET_COUNT; ++i)
+        PlaceTarget(hWnd, i);
+}
+
+void StartGame(HWND hWnd)
+{
+    KillTimer(hWnd, GAME_TIMER_ID);
+    g_score = 0;
+    g_timeLeft = ROUND_SECONDS;
+    g_gameState = GAME_PLAYING;
+    ResetTargets(hWnd);
+    SetTimer(hWnd, GAME_TIMER_ID, 1000, NULL);
+    InvalidateRect(hWnd, NULL, TRUE);
+}
+
+void DrawCard(HDC hdc, RECT rect, COLORREF fillColor, COLORREF borderColor, int radius)
+{
+    HBRUSH brush = CreateSolidBrush(fillColor);
+    HPEN pen = CreatePen(PS_SOLID, 1, borderColor);
+    HGDIOBJ oldBrush = SelectObject(hdc, brush);
+    HGDIOBJ oldPen = SelectObject(hdc, pen);
+
+    RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+
+    SelectObject(hdc, oldBrush);
+    SelectObject(hdc, oldPen);
+    DeleteObject(brush);
+    DeleteObject(pen);
+}
+
+void DrawLabel(HDC hdc, const WCHAR* text, RECT rect, int size, COLORREF color,
+    bool bold = false, UINT format = DT_LEFT | DT_VCENTER | DT_SINGLELINE)
+{
+    HFONT font = CreateFontW(-size, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL,
+        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+        L"맑은 고딕");
+    HGDIOBJ oldFont = SelectObject(hdc, font);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, color);
+    DrawTextW(hdc, text, -1, &rect, format);
+
+    SelectObject(hdc, oldFont);
+    DeleteObject(font);
+}
+
+void DrawTarget(HDC hdc, const RECT& target)
+{
+    HBRUSH brush = CreateSolidBrush(RGB(45, 212, 191));
+    HPEN pen = CreatePen(PS_SOLID, 2, RGB(153, 246, 228));
+    HGDIOBJ oldBrush = SelectObject(hdc, brush);
+    HGDIOBJ oldPen = SelectObject(hdc, pen);
+
+    Ellipse(hdc, target.left, target.top, target.right, target.bottom);
+
+    SelectObject(hdc, GetStockObject(NULL_PEN));
+    HBRUSH centerBrush = CreateSolidBrush(RGB(236, 254, 255));
+    HGDIOBJ previousBrush = SelectObject(hdc, centerBrush);
+    int inset = TARGET_SIZE / 3;
+    Ellipse(hdc, target.left + inset, target.top + inset,
+        target.right - inset, target.bottom - inset);
+
+    SelectObject(hdc, previousBrush);
+    SelectObject(hdc, oldBrush);
+    SelectObject(hdc, oldPen);
+    DeleteObject(centerBrush);
+    DeleteObject(brush);
+    DeleteObject(pen);
+}
+
+void DrawGame(HWND hWnd, HDC hdc)
+{
+    RECT client = {};
+    GetClientRect(hWnd, &client);
+    HBRUSH background = CreateSolidBrush(RGB(11, 18, 32));
+    FillRect(hdc, &client, background);
+    DeleteObject(background);
+
+    RECT title = { 28, 22, client.right - 28, 66 };
+    DrawLabel(hdc, L"반응 속도 테스트", title, 30, RGB(241, 245, 249), true);
+
+    RECT subtitle = { 30, 68, client.right - 28, 96 };
+    DrawLabel(hdc, L"30초 동안 표적을 클릭해 최고 점수를 기록하세요.",
+        subtitle, 15, RGB(148, 163, 184));
+
+    RECT playArea = GetPlayArea(hWnd);
+    DrawCard(hdc, playArea, RGB(17, 28, 47), RGB(38, 55, 79), 18);
+
+    RECT panel = { playArea.right + 18, playArea.top,
+        client.right - 28, playArea.bottom };
+    if (panel.left >= panel.right)
+        panel = { client.right - 240, playArea.top, client.right - 28, playArea.bottom };
+    DrawCard(hdc, panel, RGB(22, 34, 54), RGB(45, 62, 86), 18);
+
+    RECT scoreCaption = { panel.left + 22, panel.top + 26, panel.right - 18, panel.top + 54 };
+    DrawLabel(hdc, L"현재 점수", scoreCaption, 15, RGB(148, 163, 184), true);
+
+    WCHAR value[48] = {};
+    wsprintfW(value, L"%d", g_score);
+    RECT scoreValue = { panel.left + 20, panel.top + 54, panel.right - 18, panel.top + 116 };
+    DrawLabel(hdc, value, scoreValue, 46, RGB(94, 234, 212), true);
+
+    RECT separator = { panel.left + 22, panel.top + 132, panel.right - 22, panel.top + 134 };
+    HBRUSH lineBrush = CreateSolidBrush(RGB(45, 62, 86));
+    FillRect(hdc, &separator, lineBrush);
+    DeleteObject(lineBrush);
+
+    RECT timeCaption = { panel.left + 22, panel.top + 154, panel.right - 18, panel.top + 182 };
+    DrawLabel(hdc, L"남은 시간", timeCaption, 15, RGB(148, 163, 184), true);
+
+    wsprintfW(value, L"%d초", g_timeLeft);
+    RECT timeValue = { panel.left + 20, panel.top + 184, panel.right - 18, panel.top + 238 };
+    DrawLabel(hdc, value, timeValue, 34,
+        g_timeLeft <= 5 && g_gameState == GAME_PLAYING ? RGB(251, 113, 133) : RGB(248, 250, 252), true);
+
+    const WCHAR* status = L"시작할 준비가 됐나요?";
+    const WCHAR* hint = L"민트색 표적을 누르면\n10점이 올라갑니다.";
+    if (g_gameState == GAME_PLAYING)
+    {
+        status = L"집중해서 표적을 눌러보세요!";
+        hint = L"표적 하나당 10점입니다.\n겹치지 않게 새 위치에 나타납니다.";
+    }
+    else if (g_gameState == GAME_OVER)
+    {
+        status = L"라운드 종료";
+        hint = L"수고했어요! 다시 시작해\n새 점수에 도전하세요.";
+    }
+
+    RECT statusRect = { panel.left + 22, panel.top + 270, panel.right - 18, panel.top + 302 };
+    DrawLabel(hdc, status, statusRect, 16, RGB(226, 232, 240), true);
+
+    RECT hintRect = { panel.left + 22, panel.top + 310, panel.right - 18, panel.top + 365 };
+    DrawLabel(hdc, hint, hintRect, 14, RGB(148, 163, 184), false,
+        DT_LEFT | DT_TOP | DT_WORDBREAK);
+
+    RECT button = GetStartButtonRect(hWnd);
+    DrawCard(hdc, button, RGB(13, 148, 136), RGB(45, 212, 191), 12);
+    const WCHAR* buttonText = g_gameState == GAME_READY ? L"게임 시작" : L"다시 시작";
+    DrawLabel(hdc, buttonText, button, 16, RGB(240, 253, 250), true,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    if (g_gameState == GAME_PLAYING)
+    {
+        for (int i = 0; i < TARGET_COUNT; ++i)
+            DrawTarget(hdc, g_targets[i]);
+    }
+    else
+    {
+        RECT readyText = { playArea.left + 28, playArea.top + 28,
+            playArea.right - 28, playArea.bottom - 28 };
+        const WCHAR* message = g_gameState == GAME_OVER
+            ? L"라운드가 끝났습니다.\n오른쪽에서 다시 시작하세요."
+            : L"오른쪽의 게임 시작 버튼을 눌러\n라운드를 시작하세요.";
+        DrawLabel(hdc, message, readyText, 22, RGB(203, 213, 225), true,
+            DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+    }
+}
 
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
+    case WM_CREATE:
+        srand((unsigned int)GetTickCount());
+        g_gameState = GAME_READY;
+        g_score = 0;
+        g_timeLeft = ROUND_SECONDS;
+        ResetTargets(hWnd);
+        return 0;
+
     case WM_COMMAND:
+        switch (LOWORD(wParam))
         {
-            int wmId = LOWORD(wParam);
-            int can;
-            // 메뉴 선택을 구문 분석합니다:
-            switch (wmId)
-            {
-            case ID_32771: //메뉴 게임시작
-                MessageBox(hWnd, L"게임 시작합니다~~!!", L"게임시작", MB_OK);
-                g_start = 1;
-                g_time = 30;
-                g_score = 0;
+        case ID_32771:
+        case ID_32772:
+            StartGame(hWnd);
+            return 0;
 
-                SetTimer(hWnd, TIMER_ID_2, 1000, NULL); //시간종료후 메뉴를 다시 눌렀을때 타이머 재생성 및 호출
-                g_level = 1000;
-                SetTimer(hWnd, TIMER_ID_1, g_level, NULL);
-                
-                break;
+        case ID_32773:
+            if (MessageBoxW(hWnd, L"게임을 종료할까요?", L"종료 확인",
+                MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+                DestroyWindow(hWnd);
+            return 0;
 
-            case ID_32772: { //메뉴 재시작
-                int can = MessageBox(hWnd, L"게임 다시시작합니다~~!!", L"새로고침", MB_OKCANCEL);
-                if (can == IDCANCEL) {
-                }
-                else {
-                    g_start = 1;
-                    g_time = 30;
-                    g_score = 0;
-
-                    SetTimer(hWnd, TIMER_ID_2, 1000, NULL); //시간종료후 메뉴를 다시 눌렀을때 타이머 재생성 및 호출
-                    g_level = 1000;
-                    SetTimer(hWnd, TIMER_ID_1, g_level, NULL);
-                   
-                    
-                }
-            }
-            break;
-                
-               
-
-                break;
-
-            case ID_32773: { //메뉴 게임종료
-                int can = MessageBox(hWnd, L"정말 그만하실껀가요???", L"게임종료", MB_OKCANCEL);
-                if (can == IDCANCEL) {
-                  
-                }
-                else
-                    DestroyWindow(hWnd);
-                }
-                break;
-
-            case ID_32774: //게임설명
-                MessageBox(hWnd, L"              ★☆★순발력테스트 게임!!★☆★ \n   제한시간안에 최대한 많은 동그라미를 클릭해  \n           높은 점수를 얻는 사람이 승리하는 \n                   순발력 테스트 게임!! " ,L"게임설명", MB_OK);
-                break;
-
-            default:
-                return DefWindowProc(hWnd, message, wParam, lParam);
-            }
+        case ID_32774:
+            MessageBoxW(hWnd,
+                L"30초 동안 화면의 표적을 클릭해 점수를 얻는 게임입니다.\n표적을 하나 누를 때마다 10점을 얻습니다.",
+                L"게임 설명", MB_OK | MB_ICONINFORMATION);
+            return 0;
         }
         break;
-    case WM_LBUTTONDOWN: {
-        RECT mouse, is;  //IntersectRect함수 주소저장값 교차값주소저장 변수
 
-        mouse.left = LOWORD(lParam); 
-        mouse.top = HIWORD(lParam);
-        mouse.right = mouse.left + 1;
-        mouse.bottom = mouse.top + 1;
+    case WM_LBUTTONDOWN:
+    {
+        POINT point = { LOWORD(lParam), HIWORD(lParam) };
+        RECT button = GetStartButtonRect(hWnd);
+        if (PtInRect(&button, point))
+        {
+            StartGame(hWnd);
+            return 0;
+        }
 
-        if (g_start == 1) {
-            for (i = 0; i < 10; i++) { //동그라미가 클릭되었을때 점수 추가 및 랜덤위치 재생성
-                if (IntersectRect(&is, &mouse, &g_item[i])) 
+        if (g_gameState == GAME_PLAYING)
+        {
+            for (int i = 0; i < TARGET_COUNT; ++i)
+            {
+                if (PtInRect(&g_targets[i], point))
                 {
                     g_score += 10;
-
-                    g_item[i].left = (rand() % 690) + 10;
-                    g_item[i].top = (rand() % 820) + 20;
-                    g_item[i].right = g_item[i].left + 50;
-                    g_item[i].bottom = g_item[i].top + 50;
+                    PlaceTarget(hWnd, i);
+                    InvalidateRect(hWnd, NULL, TRUE);
+                    break;
                 }
-     
             }
-
         }
+        return 0;
     }
-    break;
-    
-    case WM_CREATE:
-    {   
-         
-            for (i = 0; i < 10; i++) { //동그라미 생성위치 및 크기 조절
-                g_item[i].left = (rand() % 690) + 10;
-                g_item[i].top = (rand() % 820) + 20;
-                g_item[i].right = g_item[i].left + 50;
-                g_item[i].bottom = g_item[i].top + 50;
-                
-            }
-        
 
-        g_time = 30; //게임시작시 제한시간 
-        
-        SetTimer(hWnd, TIMER_ID_2, 1000, NULL);
-
-        g_level = 1000;
-        // 타이머를 설정. 1초마다 주기적으로 호출
-        // 설정한 시간마다 WM_TIMER 호출 -> OS에 요청
-        SetTimer(hWnd, TIMER_ID_1, g_level, NULL);
-        break;
-        
-    }
-    break;
-
-    case WM_TIMER:      // timer ID 값을 가지는 변수: 
-    {
-        if (TIMER_ID_2 == wParam && g_start == 1)   // 제한 시간 ID 값에 의한 주기적인 호출인지 확인
+    case WM_KEYDOWN:
+        if (wParam == VK_SPACE)
         {
-            // 제한 시간 감소
-            g_time--;
-
-            // 제한 시간이 만료되면.
-            if (0 == g_time)
-            {
-                // 게임 종료
-                KillTimer(hWnd, TIMER_ID_1);
-                KillTimer(hWnd, TIMER_ID_2);
-                MessageBox(hWnd, L"  시간초과 게임끝!!", L"게임종료", MB_OK);
-                return 0;
-            }
-            break;
-
+            StartGame(hWnd);
+            return 0;
         }
+        break;
+
+    case WM_SIZE:
+        ResetTargets(hWnd);
         InvalidateRect(hWnd, NULL, TRUE);
-    }
-    break;
-    
-    case WM_PAINT:
+        return 0;
+
+    case WM_TIMER:
+        if (wParam == GAME_TIMER_ID && g_gameState == GAME_PLAYING)
         {
-
-        WCHAR string[64] = { 0, };
-            PAINTSTRUCT ps;
-            HDC hdc = BeginPaint(hWnd, &ps);
-            // TODO: 여기에 hdc를 사용하는 그리기 코드를 추가합니다...
-
-            Rectangle(hdc, 10,910,750,30); //게임창
-           
-           
-            wsprintf(string, L"Score: %d ", g_score);  // 점수 및 시간 나타냄
-            TextOut(hdc, 800, 200, string, lstrlenW(string));
-            wsprintf(string, L"Time: %d초", g_time);
-            TextOut(hdc, 800, 250, string, lstrlenW(string));
-
-
-
-            wsprintf(string, L"■□■ 게임 플레이방법 ■□■ ");
-            TextOut(hdc, 760, 575, string, lstrlenW(string));
-            wsprintf(string, L"왼쪽 상단의 게임시작을");
-            TextOut(hdc, 780, 600, string, lstrlenW(string));
-            wsprintf(string, L"눌러서 게임을 시작해주세요");
-            TextOut(hdc, 770, 625, string, lstrlenW(string));
-
-            wsprintf(string, L"★☆★ 점수 획득 방법★☆★");
-            TextOut(hdc, 760, 675, string, lstrlenW(string));
-            wsprintf(string, L"동그라미를 마우스 왼쪽");
-            TextOut(hdc, 780, 700, string, lstrlenW(string));
-            wsprintf(string, L"버튼을 클릭해 눌러서");
-            TextOut(hdc, 790, 725, string, lstrlenW(string));
-            wsprintf(string, L"점수를 획득하세요!!");
-            TextOut(hdc, 790, 750, string, lstrlenW(string));
-
-            if (g_start == 1) {
-                for (i = 0; i < 10; i++) //동그라미 그리기
-                {
-                    Ellipse(hdc, g_item[i].left, g_item[i].top, g_item[i].right, g_item[i].bottom);
-
-                }
-                
-             }
-
-            EndPaint(hWnd, &ps);
-
-            /*개선할 점 
-            1. 시간초과후 재시작, 게임시작 해결       (o)
-            2. 점수에 따른 레벨 시스템                (x)
-            3. 클릭하면 점수가 깎이는 동그라미 만들기 (x)
-            4.
-            */
+            if (--g_timeLeft <= 0)
+            {
+                g_timeLeft = 0;
+                g_gameState = GAME_OVER;
+                KillTimer(hWnd, GAME_TIMER_ID);
+            }
+            InvalidateRect(hWnd, NULL, TRUE);
         }
-        break;
-     
+        return 0;
+
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_PAINT:
+    {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hWnd, &ps);
+        DrawGame(hWnd, hdc);
+        EndPaint(hWnd, &ps);
+        return 0;
+    }
 
     case WM_DESTROY:
+        KillTimer(hWnd, GAME_TIMER_ID);
         PostQuitMessage(0);
-        break;
-    default:
-        return DefWindowProc(hWnd, message, wParam, lParam);
+        return 0;
     }
-    return 0;
+
+    return DefWindowProc(hWnd, message, wParam, lParam);
 }
 
 // 정보 대화 상자의 메시지 처리기입니다.
