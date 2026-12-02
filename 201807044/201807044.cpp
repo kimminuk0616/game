@@ -242,7 +242,7 @@ void DrawCard(HDC hdc, RECT rect, COLORREF fillColor, COLORREF borderColor, int 
     HGDIOBJ oldBrush = SelectObject(hdc, brush);
     HGDIOBJ oldPen = SelectObject(hdc, pen);
 
-    RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+    Rectangle(hdc, rect.left, rect.top, rect.right, rect.bottom);
 
     SelectObject(hdc, oldBrush);
     SelectObject(hdc, oldPen);
@@ -269,15 +269,15 @@ void DrawLabel(HDC hdc, const WCHAR* text, RECT rect, int size, COLORREF color,
 
 void DrawTarget(HDC hdc, const RECT& target)
 {
-    HBRUSH brush = CreateSolidBrush(RGB(45, 212, 191));
-    HPEN pen = CreatePen(PS_SOLID, 2, RGB(153, 246, 228));
+    HBRUSH brush = CreateSolidBrush(RGB(237, 108, 45));
+    HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 194, 120));
     HGDIOBJ oldBrush = SelectObject(hdc, brush);
     HGDIOBJ oldPen = SelectObject(hdc, pen);
 
     Ellipse(hdc, target.left, target.top, target.right, target.bottom);
 
     SelectObject(hdc, GetStockObject(NULL_PEN));
-    HBRUSH centerBrush = CreateSolidBrush(RGB(236, 254, 255));
+    HBRUSH centerBrush = CreateSolidBrush(RGB(255, 243, 210));
     HGDIOBJ previousBrush = SelectObject(hdc, centerBrush);
     int inset = TARGET_SIZE / 3;
     Ellipse(hdc, target.left + inset, target.top + inset,
@@ -295,46 +295,46 @@ void DrawGame(HWND hWnd, HDC hdc)
 {
     RECT client = {};
     GetClientRect(hWnd, &client);
-    HBRUSH background = CreateSolidBrush(RGB(11, 18, 32));
+    HBRUSH background = CreateSolidBrush(RGB(248, 239, 217));
     FillRect(hdc, &client, background);
     DeleteObject(background);
 
     RECT title = { 28, 22, client.right - 28, 66 };
-    DrawLabel(hdc, L"반응 속도 테스트", title, 30, RGB(241, 245, 249), true);
+    DrawLabel(hdc, L"반응 속도 테스트", title, 30, RGB(63, 48, 35), true);
 
     RECT subtitle = { 30, 68, client.right - 28, 96 };
     DrawLabel(hdc, L"30초 동안 표적을 클릭해 최고 점수를 기록하세요.",
-        subtitle, 15, RGB(148, 163, 184));
+        subtitle, 15, RGB(126, 106, 85));
 
     RECT playArea = GetPlayArea(hWnd);
-    DrawCard(hdc, playArea, RGB(17, 28, 47), RGB(38, 55, 79), 18);
+    DrawCard(hdc, playArea, RGB(255, 249, 235), RGB(198, 169, 129), 18);
 
     RECT panel = { playArea.right + 18, playArea.top,
         client.right - 28, playArea.bottom };
     if (panel.left >= panel.right)
         panel = { client.right - 240, playArea.top, client.right - 28, playArea.bottom };
-    DrawCard(hdc, panel, RGB(22, 34, 54), RGB(45, 62, 86), 18);
+    DrawCard(hdc, panel, RGB(237, 224, 197), RGB(198, 169, 129), 18);
 
     RECT scoreCaption = { panel.left + 22, panel.top + 26, panel.right - 18, panel.top + 54 };
-    DrawLabel(hdc, L"현재 점수", scoreCaption, 15, RGB(148, 163, 184), true);
+    DrawLabel(hdc, L"현재 점수", scoreCaption, 15, RGB(126, 106, 85), true);
 
     WCHAR value[48] = {};
     wsprintfW(value, L"%d", g_score);
     RECT scoreValue = { panel.left + 20, panel.top + 54, panel.right - 18, panel.top + 116 };
-    DrawLabel(hdc, value, scoreValue, 46, RGB(94, 234, 212), true);
+    DrawLabel(hdc, value, scoreValue, 46, RGB(237, 108, 45), true);
 
     RECT separator = { panel.left + 22, panel.top + 132, panel.right - 22, panel.top + 134 };
-    HBRUSH lineBrush = CreateSolidBrush(RGB(45, 62, 86));
+    HBRUSH lineBrush = CreateSolidBrush(RGB(198, 169, 129));
     FillRect(hdc, &separator, lineBrush);
     DeleteObject(lineBrush);
 
     RECT timeCaption = { panel.left + 22, panel.top + 154, panel.right - 18, panel.top + 182 };
-    DrawLabel(hdc, L"남은 시간", timeCaption, 15, RGB(148, 163, 184), true);
+    DrawLabel(hdc, L"남은 시간", timeCaption, 15, RGB(126, 106, 85), true);
 
     wsprintfW(value, L"%d초", g_timeLeft);
     RECT timeValue = { panel.left + 20, panel.top + 184, panel.right - 18, panel.top + 238 };
     DrawLabel(hdc, value, timeValue, 34,
-        g_timeLeft <= 5 && g_gameState == GAME_PLAYING ? RGB(251, 113, 133) : RGB(248, 250, 252), true);
+        g_timeLeft <= 5 && g_gameState == GAME_PLAYING ? RGB(251, 113, 133) : RGB(63, 48, 35), true);
 
     const WCHAR* status = L"시작할 준비가 됐나요?";
     const WCHAR* hint = L"민트색 표적을 누르면\n10점이 올라갑니다.";
@@ -350,16 +350,16 @@ void DrawGame(HWND hWnd, HDC hdc)
     }
 
     RECT statusRect = { panel.left + 22, panel.top + 270, panel.right - 18, panel.top + 302 };
-    DrawLabel(hdc, status, statusRect, 16, RGB(226, 232, 240), true);
+    DrawLabel(hdc, status, statusRect, 16, RGB(63, 48, 35), true);
 
     RECT hintRect = { panel.left + 22, panel.top + 310, panel.right - 18, panel.top + 365 };
-    DrawLabel(hdc, hint, hintRect, 14, RGB(148, 163, 184), false,
+    DrawLabel(hdc, hint, hintRect, 14, RGB(126, 106, 85), false,
         DT_LEFT | DT_TOP | DT_WORDBREAK);
 
     RECT button = GetStartButtonRect(hWnd);
-    DrawCard(hdc, button, RGB(13, 148, 136), RGB(45, 212, 191), 12);
+    DrawCard(hdc, button, RGB(180, 65, 28), RGB(237, 108, 45), 12);
     const WCHAR* buttonText = g_gameState == GAME_READY ? L"게임 시작" : L"다시 시작";
-    DrawLabel(hdc, buttonText, button, 16, RGB(240, 253, 250), true,
+    DrawLabel(hdc, buttonText, button, 16, RGB(255, 243, 210), true,
         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     if (g_gameState == GAME_PLAYING)
@@ -374,7 +374,7 @@ void DrawGame(HWND hWnd, HDC hdc)
         const WCHAR* message = g_gameState == GAME_OVER
             ? L"라운드가 끝났습니다.\n오른쪽에서 다시 시작하세요."
             : L"오른쪽의 게임 시작 버튼을 눌러\n라운드를 시작하세요.";
-        DrawLabel(hdc, message, readyText, 22, RGB(203, 213, 225), true,
+        DrawLabel(hdc, message, readyText, 22, RGB(101, 73, 46), true,
             DT_CENTER | DT_VCENTER | DT_WORDBREAK);
     }
 }
